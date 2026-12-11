@@ -162,24 +162,38 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
     [weeklyCategoryTotals]
   );
 
-  // Monthly View data (December 2026: Dec 1–13 recorded, Dec 14–31 upcoming)
+  // Today in this December 2026 calendar is Friday, Dec 11
+  const TODAY_DAY_NUMBER = 11;
+  const [selectedDay, setSelectedDay] = useState<number>(TODAY_DAY_NUMBER);
+
+  // Monthly View data (December 2026: only count days with real records, never cleared or future days)
   const monthlyRecordedDays = useMemo(() => {
-    const weekDaysMap = calendarColumns.map((col, idx) => ({
-      day: 7 + idx, // Dec 7..13
-      isToday: Boolean(col.isToday),
-      byCategory: sumByCategory(col.items),
-    }));
+    const todayEntry = {
+      day: TODAY_DAY_NUMBER,
+      isToday: true,
+      byCategory: sumByCategory(todayExpenses),
+    };
+
+    if (pastDaysCleared) {
+      return [todayEntry];
+    }
 
     const earlyDays = SAMPLE_DECEMBER_EARLY_DAYS.map((d) => ({
       day: d.day,
       isToday: false,
-      byCategory: pastDaysCleared
-        ? { Food: 0, Pamasahe: 0, Print: 0, Wants: 0 }
-        : d.byCategory,
+      byCategory: d.byCategory,
     }));
 
-    return [...earlyDays, ...weekDaysMap];
-  }, [calendarColumns, pastDaysCleared]);
+    const beforeTodayWeekDays = calendarColumns
+      .filter((col, idx) => 7 + idx < TODAY_DAY_NUMBER && !col.isToday)
+      .map((col, idx) => ({
+        day: 7 + idx,
+        isToday: false,
+        byCategory: sumByCategory(col.items),
+      }));
+
+    return [...earlyDays, ...beforeTodayWeekDays, todayEntry];
+  }, [calendarColumns, todayExpenses, pastDaysCleared]);
 
   const monthlyCategoryTotals = useMemo(() => {
     const totals: Record<ExpenseCategory, number> = {
@@ -229,7 +243,12 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
   const recordedByDayNumber = useMemo(() => {
     const map = new Map<
       number,
-      { total: number; isToday: boolean; withinBudget: boolean }
+      {
+        total: number;
+        isToday: boolean;
+        withinBudget: boolean;
+        byCategory: Record<ExpenseCategory, number>;
+      }
     >();
     for (const d of monthlyRecordedDays) {
       const total =
@@ -241,6 +260,7 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
         total,
         isToday: d.isToday,
         withinBudget: total <= budget,
+        byCategory: d.byCategory,
       });
     }
     return map;
@@ -258,6 +278,23 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
     return cells;
   }, []);
 
+  const selectedDayMeta = useMemo(() => {
+    const dateObj = new Date(2026, 11, selectedDay);
+    const weekdayLabel = dateObj.toLocaleDateString('en-US', {
+      weekday: 'long',
+    });
+    const record = recordedByDayNumber.get(selectedDay);
+    const isFuture = selectedDay > TODAY_DAY_NUMBER;
+    const isClearedPast = selectedDay < TODAY_DAY_NUMBER && !record;
+    return {
+      day: selectedDay,
+      weekdayLabel,
+      record,
+      isFuture,
+      isClearedPast,
+    };
+  }, [selectedDay, recordedByDayNumber]);
+
   const todayRemaining = budget - todayTotal;
   const isTodayOver = todayTotal > budget;
 
@@ -265,7 +302,7 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
     <section
       id="expense-calendar"
       aria-label="Expense Calendar"
-      className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-7"
+      className="bg-white border border-slate-200 rounded-3xl p-3.5 sm:p-7"
     >
       {/* Top Bar: Title + Today / Weekly / Monthly View Tabs */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 mb-5 border-b border-slate-200">
@@ -282,7 +319,9 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
               ? 'Friday, Dec 11 · Focused view of today only.'
               : viewMode === 'weekly'
                 ? 'Dec 7 – Dec 13, 2026 · Color-coded by category.'
-                : 'Monthly category totals and days within HP.'}
+                : pastDaysCleared
+                  ? 'December 2026 · Active recorded days vs. your Daily HP.'
+                  : 'Dec 1 – Dec 11, 2026 · Monthly category totals and Daily HP status.'}
           </p>
         </div>
 
@@ -293,11 +332,13 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
           className="grid grid-cols-3 sm:inline-flex items-center gap-1.5 p-1.5 bg-[#F7F8FA] border border-slate-200 rounded-2xl w-full sm:w-auto shrink-0"
         >
           <button
+            id="calendar-tab-today"
             type="button"
             role="tab"
             aria-selected={viewMode === 'today'}
+            aria-controls="calendar-panel-today"
             onClick={() => setViewMode('today')}
-            className={`min-h-[48px] px-3 sm:px-5 py-2 rounded-xl text-sm sm:text-base font-bold transition-colors whitespace-nowrap ${
+            className={`min-h-[46px] px-2 sm:px-5 py-2 rounded-xl text-sm sm:text-base font-bold transition-colors whitespace-nowrap ${
               viewMode === 'today'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-800 hover:text-slate-900 hover:bg-white'
@@ -306,11 +347,13 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
             Today
           </button>
           <button
+            id="calendar-tab-weekly"
             type="button"
             role="tab"
             aria-selected={viewMode === 'weekly'}
+            aria-controls="calendar-panel-weekly"
             onClick={() => setViewMode('weekly')}
-            className={`min-h-[48px] px-3 sm:px-5 py-2 rounded-xl text-sm sm:text-base font-bold transition-colors whitespace-nowrap ${
+            className={`min-h-[46px] px-2 sm:px-5 py-2 rounded-xl text-sm sm:text-base font-bold transition-colors whitespace-nowrap ${
               viewMode === 'weekly'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-800 hover:text-slate-900 hover:bg-white'
@@ -319,11 +362,13 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
             Weekly
           </button>
           <button
+            id="calendar-tab-monthly"
             type="button"
             role="tab"
             aria-selected={viewMode === 'monthly'}
+            aria-controls="calendar-panel-monthly"
             onClick={() => setViewMode('monthly')}
-            className={`min-h-[48px] px-3 sm:px-5 py-2 rounded-xl text-sm sm:text-base font-bold transition-colors whitespace-nowrap ${
+            className={`min-h-[46px] px-2 sm:px-5 py-2 rounded-xl text-sm sm:text-base font-bold transition-colors whitespace-nowrap ${
               viewMode === 'monthly'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-800 hover:text-slate-900 hover:bg-white'
@@ -336,7 +381,12 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
 
       {/* TODAY VIEW (kept separate so Weekly stays uncluttered) */}
       {viewMode === 'today' && (
-        <div className="flex flex-col gap-5">
+        <div
+          id="calendar-panel-today"
+          role="tabpanel"
+          aria-labelledby="calendar-tab-today"
+          className="flex flex-col gap-5"
+        >
           {/* Today Summary Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="rounded-2xl border border-slate-200 bg-[#F7F8FA] p-4 flex items-center justify-between gap-3">
@@ -445,7 +495,11 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
 
       {/* WEEKLY VIEW */}
       {viewMode === 'weekly' && (
-        <>
+        <div
+          id="calendar-panel-weekly"
+          role="tabpanel"
+          aria-labelledby="calendar-tab-weekly"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div className="flex flex-wrap items-center gap-2">
               {CATEGORIES_ORDER.map((cat) => {
@@ -573,15 +627,20 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
               );
             })}
           </div>
-        </>
+        </div>
       )}
 
       {/* MONTHLY VIEW */}
       {viewMode === 'monthly' && (
-        <div className="flex flex-col gap-6">
+        <div
+          id="calendar-panel-monthly"
+          role="tabpanel"
+          aria-labelledby="calendar-tab-monthly"
+          className="flex flex-col gap-6"
+        >
           {/* Top Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-2xl border border-slate-200 bg-[#F7F8FA] p-5">
+            <div className="rounded-2xl border border-slate-200 bg-[#F7F8FA] p-4 sm:p-5">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-base font-bold text-slate-800">
                   Days Within Daily HP Budget
@@ -594,7 +653,7 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
               <p className="mt-2 font-mono text-3xl font-extrabold tabular-nums text-slate-900">
                 {monthlyBudgetStats.withinCount} / {monthlyBudgetStats.recordedCount}{' '}
                 <span className="font-display text-xl font-bold text-slate-700">
-                  days
+                  {monthlyBudgetStats.recordedCount === 1 ? 'day' : 'days'}
                 </span>
               </p>
 
@@ -617,12 +676,14 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-[#F7F8FA] p-5 flex flex-col justify-between">
+            <div className="rounded-2xl border border-slate-200 bg-[#F7F8FA] p-4 sm:p-5 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-base font-bold text-slate-800">
-                  Total Monthly Spending (Dec 1–13)
+                  {pastDaysCleared
+                    ? 'Total Monthly Spending (Dec 2026)'
+                    : 'Total Monthly Spending (Dec 1–11)'}
                 </span>
-                <CalendarDays className="w-5 h-5 text-slate-700" aria-hidden={true} />
+                <CalendarDays className="w-5 h-5 text-slate-700 shrink-0" aria-hidden={true} />
               </div>
 
               <p className="mt-2 font-mono text-3xl font-extrabold tabular-nums text-slate-900">
@@ -638,6 +699,10 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
                     )
                   )}
                   /day
+                </span>{' '}
+                <span className="text-slate-600">
+                  ({monthlyBudgetStats.recordedCount}{' '}
+                  {monthlyBudgetStats.recordedCount === 1 ? 'day' : 'days'} recorded)
                 </span>
               </p>
             </div>
@@ -689,161 +754,139 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
             </div>
           </div>
 
-          {/* December 2026 Monthly Calendar Grid */}
+          {/* December 2026 Monthly Calendar Grid (Unified across Phone, Tablet & Desktop) */}
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
               <h3 className="text-lg sm:text-xl font-display font-bold text-slate-900">
-                December 2026 Daily HP Record
+                December 2026 Daily HP Calendar
               </h3>
               <span className="text-sm font-semibold text-slate-700">
-                Daily HP Target: {formatPeso(budget)}
+                Tap a day · Target: {formatPeso(budget)}
               </span>
             </div>
 
-            {/* Mobile Stacked Monthly Records */}
-            <div className="md:hidden flex flex-col gap-2">
-              {monthlyRecordedDays.map((d) => {
-                const record = recordedByDayNumber.get(d.day);
-                if (!record) return null;
-
-                return (
-                  <div
-                    key={d.day}
-                    className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
-                      record.isToday
-                        ? 'border-2 border-slate-900 bg-white'
-                        : record.withinBudget
-                          ? 'border-emerald-200 bg-emerald-50/60'
-                          : 'border-red-200 bg-red-50/70'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {record.withinBudget ? (
-                        <CheckCircle2
-                          className="w-5 h-5 text-emerald-700 shrink-0"
-                          aria-hidden={true}
-                        />
-                      ) : (
-                        <XCircle
-                          className="w-5 h-5 text-red-700 shrink-0"
-                          aria-hidden={true}
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <p className="font-display text-base font-bold text-slate-900 truncate">
-                          Dec {d.day}, 2026
-                          {record.isToday ? ' · Today' : ''}
-                        </p>
-                        <p
-                          className={`text-xs font-bold ${
-                            record.withinBudget
-                              ? 'text-emerald-800'
-                              : 'text-red-700'
-                          }`}
-                        >
-                          {record.withinBudget ? 'Within HP' : 'Over HP'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <span
-                      className={`font-mono text-lg font-bold tabular-nums shrink-0 ${
-                        record.withinBudget ? 'text-slate-900' : 'text-red-800'
-                      }`}
-                    >
-                      {formatPeso(record.total)}
-                    </span>
-                  </div>
-                );
-              })}
-
-              <p className="text-sm font-bold text-slate-700 pt-1">
-                Dec 14 – Dec 31, 2026 · Upcoming days
-              </p>
+            {/* Quiet Unboxed Calendar Key */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-sm font-semibold text-slate-700 mb-3">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-sm bg-emerald-100 border border-emerald-500 inline-block" aria-hidden="true" />
+                Within HP
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-sm bg-red-100 border border-red-500 inline-block" aria-hidden="true" />
+                Over HP
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-sm bg-white border-2 border-slate-900 inline-block" aria-hidden="true" />
+                Today (Dec 11)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-sm bg-slate-100 border border-slate-300 inline-block" aria-hidden="true" />
+                No record / Upcoming
+              </span>
             </div>
 
-            {/* Tablet & Desktop 7-Column Calendar Grid */}
-            <div className="hidden md:block">
-              <div className="grid grid-cols-7 gap-2 mb-2">
-                {WEEKDAY_HEADERS.map((weekday) => (
-                  <div
-                    key={weekday}
-                    className="text-center text-sm font-bold text-slate-800 py-1.5"
-                  >
-                    {weekday}
-                  </div>
-                ))}
-              </div>
+            {/* 7-Column Calendar Grid (Zero sideways scroll on 360px+ phones) */}
+            <div className="grid grid-cols-7 gap-1 sm:gap-2 mb-1.5">
+              {WEEKDAY_HEADERS.map((weekday) => (
+                <div
+                  key={weekday}
+                  className="text-center text-xs sm:text-sm font-bold text-slate-800 py-1"
+                >
+                  <span className="sm:hidden">{weekday.slice(0, 2)}</span>
+                  <span className="hidden sm:inline">{weekday}</span>
+                </div>
+              ))}
+            </div>
 
-              <div className="grid grid-cols-7 gap-2">
-                {decemberCells.map((dayNum, idx) => {
-                  if (dayNum === null) {
-                    return (
-                      <div
-                        key={`empty-${idx}`}
-                        aria-hidden="true"
-                        className="min-h-[84px] rounded-xl bg-slate-50/50 border border-slate-100"
-                      />
-                    );
-                  }
-
-                  const record = recordedByDayNumber.get(dayNum);
-
-                  if (!record) {
-                    return (
-                      <div
-                        key={dayNum}
-                        className="min-h-[84px] rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 flex flex-col justify-between"
-                      >
-                        <span className="font-mono text-sm font-bold text-slate-700">
-                          Dec {dayNum}
-                        </span>
-                        <span className="text-xs font-semibold text-slate-700">
-                          Upcoming
-                        </span>
-                      </div>
-                    );
-                  }
-
+            <div className="grid grid-cols-7 gap-1 sm:gap-2">
+              {decemberCells.map((dayNum, idx) => {
+                if (dayNum === null) {
                   return (
                     <div
-                      key={dayNum}
-                      className={`min-h-[84px] rounded-xl border p-2.5 flex flex-col justify-between ${
-                        record.isToday
-                          ? 'border-2 border-slate-900 bg-white'
-                          : record.withinBudget
-                            ? 'border-emerald-200 bg-emerald-50/60'
-                            : 'border-red-200 bg-red-50/70'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-mono text-sm font-bold text-slate-900">
-                          {dayNum}
-                          {record.isToday ? ' · Today' : ''}
-                        </span>
-                        {record.withinBudget ? (
-                          <CheckCircle2
-                            className="w-4 h-4 text-emerald-700 shrink-0"
-                            aria-hidden={true}
-                          />
-                        ) : (
-                          <XCircle
-                            className="w-4 h-4 text-red-700 shrink-0"
-                            aria-hidden={true}
-                          />
-                        )}
-                      </div>
+                      key={`empty-${idx}`}
+                      aria-hidden="true"
+                      className="min-h-[52px] md:min-h-[84px] rounded-xl bg-slate-50/50 border border-slate-100"
+                    />
+                  );
+                }
 
-                      <div>
+                const record = recordedByDayNumber.get(dayNum);
+                const isSelected = selectedDay === dayNum;
+                const isToday = dayNum === TODAY_DAY_NUMBER;
+                const isFuture = dayNum > TODAY_DAY_NUMBER;
+
+                const cellSurfaceClass = record
+                  ? isToday
+                    ? record.withinBudget
+                      ? 'border-2 border-slate-900 bg-emerald-50/60'
+                      : 'border-2 border-slate-900 bg-red-50/70'
+                    : record.withinBudget
+                      ? 'border border-emerald-300 bg-emerald-50/70'
+                      : 'border border-red-300 bg-red-50/80'
+                  : isFuture
+                    ? 'border border-slate-200/80 bg-slate-50/50 text-slate-600'
+                    : 'border border-slate-200 bg-slate-100/70 text-slate-700';
+
+                return (
+                  <button
+                    key={dayNum}
+                    type="button"
+                    onClick={() => setSelectedDay(dayNum)}
+                    aria-pressed={isSelected}
+                    aria-label={`December ${dayNum}, 2026${
+                      isToday ? ' (Today)' : ''
+                    }${
+                      record
+                        ? `, spent ${formatPeso(record.total)}, ${
+                            record.withinBudget ? 'Within HP' : 'Over HP'
+                          }`
+                        : isFuture
+                          ? ', Upcoming'
+                          : ', No expenses recorded'
+                    }`}
+                    className={`min-w-0 min-h-[52px] md:min-h-[84px] rounded-xl p-1 sm:p-2 md:p-2.5 flex flex-col items-center md:items-stretch justify-between text-center md:text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${cellSurfaceClass} ${
+                      isSelected ? 'ring-2 ring-blue-700 ring-offset-1' : ''
+                    }`}
+                  >
+                    <div className="w-full flex items-center justify-center md:justify-between gap-1">
+                      <span className="font-mono text-xs sm:text-sm font-extrabold text-slate-900 leading-none">
+                        {dayNum}
+                        {isToday ? (
+                          <span className="hidden md:inline font-sans font-bold">
+                            {' '}
+                            · Today
+                          </span>
+                        ) : null}
+                      </span>
+
+                      {record && (
+                        <span className="hidden md:inline-flex">
+                          {record.withinBudget ? (
+                            <CheckCircle2
+                              className="w-4 h-4 text-emerald-700 shrink-0"
+                              aria-hidden={true}
+                            />
+                          ) : (
+                            <XCircle
+                              className="w-4 h-4 text-red-700 shrink-0"
+                              aria-hidden={true}
+                            />
+                          )}
+                        </span>
+                      )}
+                    </div>
+
+                    {record ? (
+                      <div className="w-full mt-1">
                         <span
-                          className={`block font-mono text-base font-bold tabular-nums ${
+                          className={`block font-mono text-[10px] sm:text-xs md:text-base font-extrabold tabular-nums truncate ${
                             record.withinBudget ? 'text-slate-900' : 'text-red-800'
                           }`}
                         >
                           {formatPeso(record.total)}
                         </span>
                         <span
-                          className={`block text-xs font-bold ${
+                          className={`hidden md:block text-xs font-bold ${
                             record.withinBudget
                               ? 'text-emerald-800'
                               : 'text-red-700'
@@ -852,10 +895,91 @@ export const DailyExpenseCalendar: React.FC<DailyExpenseCalendarProps> = ({
                           {record.withinBudget ? 'Within HP' : 'Over HP'}
                         </span>
                       </div>
-                    </div>
-                  );
-                })}
+                    ) : (
+                      <span className="block text-[10px] md:text-xs font-semibold text-slate-600 mt-1 truncate max-w-full">
+                        <span className="md:hidden">—</span>
+                        <span className="hidden md:inline">
+                          {isFuture ? 'Upcoming' : 'No record'}
+                        </span>
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Day Details Panel */}
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-[#F7F8FA] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                <div className="min-w-0">
+                  <p className="text-base sm:text-lg font-display font-extrabold text-slate-900">
+                    {selectedDayMeta.weekdayLabel}, Dec {selectedDayMeta.day}, 2026
+                    {selectedDayMeta.day === TODAY_DAY_NUMBER ? ' · Today' : ''}
+                  </p>
+                  <p
+                    className={`text-xs sm:text-sm font-bold mt-0.5 ${
+                      selectedDayMeta.record
+                        ? selectedDayMeta.record.withinBudget
+                          ? 'text-emerald-800'
+                          : 'text-red-700'
+                        : 'text-slate-700'
+                    }`}
+                  >
+                    {selectedDayMeta.record
+                      ? selectedDayMeta.record.withinBudget
+                        ? `Within Daily HP · ${formatPeso(
+                            budget - selectedDayMeta.record.total
+                          )} remaining`
+                        : `Over Daily HP by ${formatPeso(
+                            selectedDayMeta.record.total - budget
+                          )}`
+                      : selectedDayMeta.isFuture
+                        ? 'Upcoming day (not yet recorded)'
+                        : 'No expenses recorded for this day'}
+                  </p>
+                </div>
+
+                {selectedDayMeta.record && (
+                  <span
+                    className={`font-mono text-xl sm:text-2xl font-extrabold tabular-nums ${
+                      selectedDayMeta.record.withinBudget
+                        ? 'text-slate-900'
+                        : 'text-red-700'
+                    }`}
+                  >
+                    {formatPeso(selectedDayMeta.record.total)}
+                  </span>
+                )}
               </div>
+
+              {selectedDayMeta.record ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3">
+                  {CATEGORIES_ORDER.map((cat) => {
+                    const style = CATEGORY_STYLES[cat];
+                    const Icon = style.Icon;
+                    return (
+                      <div
+                        key={cat}
+                        className={`rounded-xl border px-2.5 py-2 flex items-center justify-between gap-1.5 ${style.legendClass}`}
+                      >
+                        <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold min-w-0">
+                          <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden={true} />
+                          <span className="truncate">{style.label}</span>
+                        </span>
+                        <span className="font-mono text-xs sm:text-sm font-bold tabular-nums shrink-0">
+                          {formatPeso(selectedDayMeta.record!.byCategory[cat])}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="pt-3 text-sm font-medium text-slate-700">
+                  {selectedDayMeta.isFuture
+                    ? 'Future dates stay uncounted until that day arrives.'
+                    : 'Cleared or empty past days are not counted as active HP days.'}
+                </p>
+              )}
             </div>
           </div>
         </div>
